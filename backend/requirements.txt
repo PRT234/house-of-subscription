@@ -13,7 +13,7 @@ Pillow>=13,<14
 google-auth==2.35.0
 requests>=2.33,<3
 PyMuPDF==1.24.10
-google-generativeai==0.8.2
+google-generativeai==0.8.6
 cryptography>=42.0.0
 pywebpush>=2.0.0
 plaid-python>=29,<30
