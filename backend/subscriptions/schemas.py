@@ -1,21 +1,20 @@
-from pydantic import BaseModel
-from typing import Optional, List
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Optional, List, Literal
 from uuid import UUID
 from datetime import date, datetime
 from decimal import Decimal
 
 class SubscriptionShareIn(BaseModel):
     shared_with_name: str
-    share_amount: Decimal
+    share_amount: Decimal = Field(..., gt=Decimal('0.00'), description="Share amount must be positive")
 
 class SubscriptionShareOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     shared_with_name: str
     share_amount: Decimal
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 class PushSubscriptionIn(BaseModel):
     endpoint: str
@@ -23,21 +22,20 @@ class PushSubscriptionIn(BaseModel):
     auth_key: str
 
 class PushSubscriptionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     endpoint: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 class SubscriptionCreate(BaseModel):
     name: str
-    amount: Decimal
+    amount: Decimal = Field(..., ge=Decimal('0.00'), description="Amount must be non-negative")
     currency: str = 'INR'
-    billing_frequency: str = 'monthly'
+    billing_frequency: Literal['weekly', 'monthly', 'quarterly', 'yearly'] = 'monthly'
     next_renewal_date: date
     category: str = 'other'
-    status: str = 'active'
+    status: Literal['active', 'trial', 'cancelled', 'paused', 'considering'] = 'active'
     is_trial: bool = False
     trial_end_date: Optional[date] = None
     payment_method: Optional[str] = None
@@ -47,12 +45,12 @@ class SubscriptionCreate(BaseModel):
 
 class SubscriptionUpdate(BaseModel):
     name: Optional[str] = None
-    amount: Optional[Decimal] = None
+    amount: Optional[Decimal] = Field(None, ge=Decimal('0.00'), description="Amount must be non-negative")
     currency: Optional[str] = None
-    billing_frequency: Optional[str] = None
+    billing_frequency: Optional[Literal['weekly', 'monthly', 'quarterly', 'yearly']] = None
     next_renewal_date: Optional[date] = None
     category: Optional[str] = None
-    status: Optional[str] = None
+    status: Optional[Literal['active', 'trial', 'cancelled', 'paused', 'considering']] = None
     is_trial: Optional[bool] = None
     trial_end_date: Optional[date] = None
     payment_method: Optional[str] = None
@@ -61,6 +59,8 @@ class SubscriptionUpdate(BaseModel):
     shares: Optional[List[SubscriptionShareIn]] = None
 
 class SubscriptionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     name: str
     amount: Decimal
@@ -82,9 +82,6 @@ class SubscriptionOut(BaseModel):
     your_share: Optional[Decimal] = None
     created_at: datetime
     updated_at: datetime
-
-    class Config:
-        from_attributes = True
 
 class DuplicateSubItem(BaseModel):
     id: UUID
@@ -119,12 +116,25 @@ class CategorySummary(BaseModel):
 class SummaryResponse(BaseModel):
     monthly_total: float
     yearly_projected: float
+    currency: str = 'INR'
     active_count: int
     categories_count: int
     upcoming: List[UpcomingItem]
     by_category: List[CategorySummary]
     due_this_week: int
     due_this_month: int
+
+class HealthScoreBreakdown(BaseModel):
+    stale_penalty: int
+    redundancy_penalty: int
+    trial_penalty: int
+    creep_penalty: int
+
+class HealthScoreResponse(BaseModel):
+    score: int
+    grade: str
+    breakdown: HealthScoreBreakdown
+    action_items: List[str]
 
 class MessageResponse(BaseModel):
     message: str

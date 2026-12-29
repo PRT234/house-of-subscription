@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest>=8,<9
+pytest-django>=4.9,<5
+pytest-cov>=6,<7
+pytest-socket>=0.7,<1
+ruff>=0.9,<1

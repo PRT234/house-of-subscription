@@ -1,6 +1,4 @@
-import os
 import json
-from pathlib import Path
 from django.core.management.base import BaseCommand
 from django.conf import settings
 from subscriptions.models import KnownService

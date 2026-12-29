@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useEffectEvent, useMemo } from 'react';
 import { api } from '@/lib/api';
 import { Subscription } from '@/components/subscriptions/SubscriptionCard';
 import { SubscriptionForm } from '@/components/subscriptions/SubscriptionForm';
@@ -28,20 +28,17 @@ export default function ConsideringPage() {
   const [activatingId, setActivatingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const fetchConsideringSubscriptions = async () => {
-    setIsLoading(true);
-    try {
-      const data = await api.get<Subscription[]>('/api/subscriptions/?status=considering');
+  const fetchConsideringSubscriptions = () => api.get<Subscription[]>('/api/subscriptions/?status=considering').then((data) => {
       setItems(data);
-    } catch (err) {
+    }).catch((err) => {
       console.error('Failed to load considering subscriptions:', err);
-    } finally {
+    }).finally(() => {
       setIsLoading(false);
-    }
-  };
+    });
 
+  const initialize = useEffectEvent(fetchConsideringSubscriptions);
   useEffect(() => {
-    fetchConsideringSubscriptions();
+    initialize();
   }, []);
 
   const totalMonthlyProjected = useMemo(() => {

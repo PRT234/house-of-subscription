@@ -1,0 +1,22 @@
+services:
+  backend:
+    build: ./backend
+    ports: ["8000:8000"]
+    environment:
+      DEBUG: "True"
+      SQLITE_PATH: /data/db.sqlite3
+      DB_HOST: ""
+      REDIS_URL: ""
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Run bootstrap first}
+      JWT_SECRET: ${JWT_SECRET:?Run bootstrap first}
+      CRON_SECRET_KEY: ${CRON_SECRET_KEY:?Run bootstrap first}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Run bootstrap first}
+    volumes:
+      - app-data:/data
+    command: sh -c "python manage.py migrate && python manage.py seed_services && gunicorn hos_project.wsgi:application --bind 0.0.0.0:8000"
+  frontend:
+    build: ./frontend
+    ports: ["3000:3000"]
+    depends_on: [backend]
+volumes:
+  app-data:

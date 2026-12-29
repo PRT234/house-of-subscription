@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Subscription, SubscriptionCard } from './SubscriptionCard';
 import { CATEGORIES, STATUS_OPTIONS } from '@/lib/constants';
@@ -24,7 +25,9 @@ export const SubscriptionGrid: React.FC<SubscriptionGridProps> = ({
   isLoading = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const searchParams = useSearchParams();
+  const [categoryOverride, setSelectedCategory] = useState<string | null>(null);
+  const selectedCategory = categoryOverride ?? searchParams.get('category') ?? 'all';
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'renewal' | 'cost_desc' | 'cost_asc' | 'name'>('renewal');
 
@@ -33,17 +36,6 @@ export const SubscriptionGrid: React.FC<SubscriptionGridProps> = ({
   const [aiResults, setAiResults] = useState<Subscription[] | null>(null);
   const [isAiSearching, setIsAiSearching] = useState(false);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Read URL query params (e.g. ?category=entertainment)
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const catParam = params.get('category');
-      if (catParam) {
-        setSelectedCategory(catParam);
-      }
-    }
-  }, []);
 
   const triggerAiSearch = async (queryText: string) => {
     if (!queryText.trim()) {

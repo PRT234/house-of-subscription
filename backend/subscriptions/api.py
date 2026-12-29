@@ -1,38 +1,41 @@
-import json
 import uuid
-from datetime import timedelta, date
+from datetime import timedelta
 from decimal import Decimal
 from typing import List, Optional
-from django.shortcuts import get_object_or_404
-from django.utils import timezone
+
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Prefetch
-from django.conf import settings
-from cryptography.fernet import Fernet
-import google.generativeai as genai
-from ninja import Router
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from ninja import Router, Status
 from ninja.errors import HttpError
 
 from accounts.authentication import JWTAuth
-from subscriptions.models import Subscription, SubscriptionEvent, KnownService, UserSettings, SubscriptionShare
+from subscriptions.models import KnownService, Subscription, SubscriptionEvent, SubscriptionShare
 from subscriptions.schemas import (
-    SubscriptionCreate,
-    SubscriptionUpdate,
-    SubscriptionOut,
-    SummaryResponse,
-    UpcomingItem,
-    CategorySummary,
-    MessageResponse,
     DuplicateCategoryGroup,
-    DuplicateSubItem,
+    HealthScoreResponse,
+    MessageResponse,
     SearchRequest,
+    SubscriptionCreate,
+    SubscriptionOut,
     SubscriptionShareIn,
     SubscriptionShareOut,
+    SubscriptionUpdate,
+    SummaryResponse,
 )
-from subscriptions.services import monthly_cost, annual_cost
+from subscriptions.services import (
+    build_duplicates_response,
+    build_health_score_response,
+    build_summary_response,
+    check_rate_limit,
+    net_user_share,
+    search_user_subscriptions,
+)
 
 router = Router(tags=['Subscriptions'], auth=JWTAuth())
+
 
 def _to_subscription_out(sub: Subscription) -> SubscriptionOut:
     ninety_days_ago = timezone.now() - timedelta(days=90)
@@ -63,8 +66,7 @@ def _to_subscription_out(sub: Subscription) -> SubscriptionOut:
                 pass
 
     shares_list = list(sub.shares.all()) if hasattr(sub, 'shares') else []
-    shares_sum = sum((sh.share_amount for sh in shares_list), Decimal('0'))
-    your_share = max(Decimal('0'), sub.amount - shares_sum)
+    your_share = net_user_share(sub)
 
     return SubscriptionOut(
         id=sub.id,
@@ -98,6 +100,7 @@ def _to_subscription_out(sub: Subscription) -> SubscriptionOut:
         updated_at=sub.updated_at,
     )
 
+
 @router.get('/', response=List[SubscriptionOut])
 def list_subscriptions(
     request,
@@ -111,7 +114,7 @@ def list_subscriptions(
 
     qs = Subscription.objects.filter(user=request.auth).prefetch_related(
         Prefetch('events', queryset=price_events_qs, to_attr='price_events'),
-        'shares'
+        'shares',
     )
     if status:
         qs = qs.filter(status=status)
@@ -122,19 +125,20 @@ def list_subscriptions(
 
     return [_to_subscription_out(sub) for sub in qs]
 
+
 @router.post('/', response=SubscriptionOut)
 def create_subscription(request, data: SubscriptionCreate):
     if data.shares:
         total_shares = sum((s.share_amount for s in data.shares), Decimal('0'))
         if total_shares > data.amount:
-            raise HttpError(400, f"Total split amounts ({total_shares}) cannot exceed subscription amount ({data.amount})")
+            raise HttpError(400, f'Total split amounts ({total_shares}) cannot exceed subscription amount ({data.amount})')
 
     with transaction.atomic():
         sub = Subscription.objects.create(
             user=request.auth,
             name=data.name,
             amount=data.amount,
-            currency=data.currency,
+            currency=data.currency.upper(),
             billing_frequency=data.billing_frequency,
             next_renewal_date=data.next_renewal_date,
             category=data.category,
@@ -151,7 +155,7 @@ def create_subscription(request, data: SubscriptionCreate):
                 SubscriptionShare.objects.create(
                     subscription=sub,
                     shared_with_name=s.shared_with_name,
-                    share_amount=s.share_amount
+                    share_amount=s.share_amount,
                 )
 
         SubscriptionEvent.objects.create(
@@ -167,95 +171,21 @@ def create_subscription(request, data: SubscriptionCreate):
                 'next_renewal_date': str(sub.next_renewal_date),
                 'category': sub.category,
                 'status': sub.status,
-            }
+            },
         )
 
-    cache.delete(f"summary_{request.auth.id}")
+    cache.delete(f'summary_{request.auth.id}')
     return _to_subscription_out(sub)
+
 
 @router.get('/summary', response=SummaryResponse)
 def get_summary(request):
-    cache_key = f"summary_{request.auth.id}"
-    cached = cache.get(cache_key)
-    if cached:
-        return cached
+    return build_summary_response(request.auth)
 
-    active_subs = list(
-        Subscription.objects.filter(user=request.auth, status='active')
-        .prefetch_related('shares')
-    )
-
-    today = timezone.now().date()
-    week_later = today + timedelta(days=7)
-    month_later = today + timedelta(days=30)
-
-    def _get_your_share(s):
-        sh_sum = sum((sh.share_amount for sh in s.shares.all()), Decimal('0'))
-        return max(Decimal('0'), s.amount - sh_sum)
-
-    m_total = sum(monthly_cost(float(_get_your_share(s)), s.billing_frequency) for s in active_subs)
-    y_projected = sum(annual_cost(float(_get_your_share(s)), s.billing_frequency) for s in active_subs)
-    active_count = len(active_subs)
-    categories_set = {s.category for s in active_subs}
-    categories_count = len(categories_set)
-
-    # Categories breakdown
-    cat_map = {}
-    for s in active_subs:
-        c = s.category
-        if c not in cat_map:
-            cat_map[c] = {'category': c, 'total_monthly': 0.0, 'count': 0}
-        cat_map[c]['total_monthly'] += monthly_cost(float(_get_your_share(s)), s.billing_frequency)
-        cat_map[c]['count'] += 1
-
-    by_category = [
-        CategorySummary(
-            category=v['category'],
-            total_monthly=round(v['total_monthly'], 2),
-            count=v['count']
-        )
-        for v in cat_map.values()
-    ]
-    by_category.sort(key=lambda x: x.total_monthly, reverse=True)
-
-    # Upcoming renewals
-    future_subs = [s for s in active_subs if s.next_renewal_date >= today]
-    future_subs.sort(key=lambda x: x.next_renewal_date)
-    upcoming: List[UpcomingItem] = []
-    for s in future_subs[:5]:
-        days = (s.next_renewal_date - today).days
-        upcoming.append(
-            UpcomingItem(
-                id=s.id,
-                name=s.name,
-                amount=_get_your_share(s),
-                currency=s.currency,
-                next_renewal_date=s.next_renewal_date,
-                category=s.category,
-                days_until=days,
-            )
-        )
-
-    due_this_week = sum(1 for s in active_subs if today <= s.next_renewal_date <= week_later)
-    due_this_month = sum(1 for s in active_subs if today <= s.next_renewal_date <= month_later)
-
-    result = SummaryResponse(
-        monthly_total=round(m_total, 2),
-        yearly_projected=round(y_projected, 2),
-        active_count=active_count,
-        categories_count=categories_count,
-        upcoming=upcoming,
-        by_category=by_category,
-        due_this_week=due_this_week,
-        due_this_month=due_this_month,
-    )
-
-    cache.set(cache_key, result.dict() if hasattr(result, 'dict') else result.model_dump(), timeout=120)
-    return result
 
 @router.get('/known-services', response=List[dict])
 def list_known_services(request):
-    """Auxiliary endpoint returning catalogue of known subscription services."""
+    """Return catalog of known subscription services."""
     services = KnownService.objects.all().order_by('name')
     return [
         {
@@ -272,160 +202,42 @@ def list_known_services(request):
         for s in services
     ]
 
+
 @router.get('/duplicates', response=List[DuplicateCategoryGroup])
 def get_duplicates(request):
     """Detect potential duplicate or redundant subscriptions in common categories."""
-    target_categories = ['cloud', 'entertainment', 'ai', 'software', 'music']
-    active_subs = Subscription.objects.filter(
-        user=request.auth,
-        status='active',
-        category__in=target_categories
-    ).order_by('category', 'name')
+    return build_duplicates_response(request.auth)
 
-    CATEGORY_LABELS = {
-        'cloud': 'Cloud',
-        'entertainment': 'Entertainment',
-        'ai': 'AI / ML',
-        'software': 'Software',
-        'music': 'Music',
-    }
 
-    grouped = {}
-    for sub in active_subs:
-        grouped.setdefault(sub.category, []).append(sub)
+@router.get('/health-score', response=HealthScoreResponse)
+def get_health_score(request):
+    """Calculate 0-100 subscription financial health score."""
+    return build_health_score_response(request.auth)
 
-    results = []
-    for cat, subs in grouped.items():
-        if len(subs) >= 2:
-            combined = sum(monthly_cost(float(s.amount), s.billing_frequency) for s in subs)
-            results.append(
-                DuplicateCategoryGroup(
-                    category=cat,
-                    category_label=CATEGORY_LABELS.get(cat, cat.title()),
-                    count=len(subs),
-                    subscriptions=[
-                        DuplicateSubItem(
-                            id=s.id,
-                            name=s.name,
-                            amount=s.amount,
-                            currency=s.currency,
-                        )
-                        for s in subs
-                    ],
-                    combined_monthly=round(combined, 2),
-                )
-            )
-
-    return results
 
 @router.post('/search', response=List[SubscriptionOut])
 def search_subscriptions(request, data: SearchRequest):
-    """Natural-language subscription search powered by Gemini with intelligent fallback."""
-    query = (data.query or '').strip()
-    price_events_qs = SubscriptionEvent.objects.filter(
-        event_type='price_changed'
-    ).order_by('-created_at')
-
-    all_subs = list(Subscription.objects.filter(user=request.auth).prefetch_related(
-        Prefetch('events', queryset=price_events_qs, to_attr='price_events')
-    ))
-
-    if not all_subs:
-        return []
-
-    if not query:
-        return [_to_subscription_out(s) for s in all_subs]
-
-    # Resolve Gemini API key (BYOK or platform key)
-    from subscriptions.services import get_ai_quota_settings
-    user_settings = get_ai_quota_settings(request.auth)
-    api_key = None
-    if user_settings.gemini_api_key_encrypted:
-        try:
-            fernet_key = settings.ENCRYPTION_KEY
-            if isinstance(fernet_key, str):
-                fernet_key = fernet_key.encode()
-            f = Fernet(fernet_key)
-            api_key = f.decrypt(user_settings.gemini_api_key_encrypted.encode()).decode()
-        except Exception:
-            api_key = None
-    if not api_key:
-        api_key = getattr(settings, 'GEMINI_API_KEY', '')
-
-    matched_ids = set()
-    used_gemini = False
-
-    if api_key:
-        subs_context = [
-            {
-                "id": str(s.id),
-                "name": s.name,
-                "category": s.category,
-                "amount": float(s.amount),
-                "currency": s.currency,
-                "billing_frequency": s.billing_frequency,
-                "status": s.status,
-            }
-            for s in all_subs
-        ]
-        prompt = (
-            f"Given these subscriptions: {json.dumps(subs_context)}.\n"
-            f"The user searched: '{query}'.\n"
-            "Return ONLY a JSON array of matching subscription IDs. Example: [\"uuid1\", \"uuid2\"]\n"
-            "Return an empty array [] if no subscriptions match the search intent."
-        )
-        try:
-            genai.configure(api_key=api_key)
-            try:
-                model = genai.GenerativeModel('gemini-2.0-flash')
-                response = model.generate_content(prompt)
-            except Exception:
-                model = genai.GenerativeModel('gemini-1.5-flash')
-                response = model.generate_content(prompt)
-
-            raw_output = (response.text or '').strip()
-            if raw_output.startswith("```"):
-                lines = raw_output.splitlines()
-                if lines and lines[0].startswith("```"):
-                    lines = lines[1:]
-                if lines and lines[-1].startswith("```"):
-                    lines = lines[:-1]
-                raw_output = "\n".join(lines).strip()
-
-            parsed = json.loads(raw_output)
-            if isinstance(parsed, list):
-                matched_ids = {str(item) for item in parsed}
-                used_gemini = True
-        except Exception as e:
-            print(f"[SEARCH GEMINI ERROR]: {e}")
-            used_gemini = False
-
-    # Fallback to smart keyword filtering if Gemini was not available or returned no results
-    if not used_gemini:
-        q_lower = query.lower()
-        for s in all_subs:
-            tags_str = " ".join(s.tags or []).lower()
-            combined_text = f"{s.name} {s.category} {s.status} {s.billing_frequency} {s.notes or ''} {tags_str}".lower()
-            if q_lower in combined_text:
-                matched_ids.add(str(s.id))
-            else:
-                terms = q_lower.split()
-                if terms and all(term in combined_text for term in terms):
-                    matched_ids.add(str(s.id))
-
-    matched_subs = [s for s in all_subs if str(s.id) in matched_ids]
+    """Natural-language subscription search powered by Gemini with keyword fallback."""
+    check_rate_limit('subs:search', str(request.auth.id), limit=30, window_seconds=60)
+    matched_subs = search_user_subscriptions(request.auth, data.query)
     return [_to_subscription_out(s) for s in matched_subs]
+
 
 @router.get('/{sub_id}', response=SubscriptionOut)
 def get_subscription(request, sub_id: uuid.UUID):
     sub = get_object_or_404(Subscription, id=sub_id, user=request.auth)
     return _to_subscription_out(sub)
 
+
 @router.put('/{sub_id}', response=SubscriptionOut)
 def update_subscription(request, sub_id: uuid.UUID, data: SubscriptionUpdate):
     sub = get_object_or_404(Subscription, id=sub_id, user=request.auth)
 
-    # Check for specific event tracking
+    if data.amount is not None:
+        current_shares_sum = sum((s.share_amount for s in sub.shares.all()), Decimal('0'))
+        if data.amount < current_shares_sum:
+            raise HttpError(400, f'New amount ({data.amount}) cannot be less than total active splits ({current_shares_sum})')
+
     if data.amount is not None and data.amount != sub.amount:
         SubscriptionEvent.objects.create(
             subscription=sub,
@@ -456,12 +268,14 @@ def update_subscription(request, sub_id: uuid.UUID, data: SubscriptionUpdate):
 
     fields_to_check = [
         'name', 'currency', 'billing_frequency', 'next_renewal_date',
-        'category', 'is_trial', 'trial_end_date', 'payment_method', 'notes', 'tags'
+        'category', 'is_trial', 'trial_end_date', 'payment_method', 'notes', 'tags',
     ]
 
     for field in fields_to_check:
         new_val = getattr(data, field)
         if new_val is not None:
+            if field == 'currency':
+                new_val = new_val.upper()
             old_val = getattr(sub, field)
             if old_val != new_val:
                 SubscriptionEvent.objects.create(
@@ -475,12 +289,14 @@ def update_subscription(request, sub_id: uuid.UUID, data: SubscriptionUpdate):
                 setattr(sub, field, new_val)
 
     sub.save()
-    cache.delete(f"summary_{request.auth.id}")
+    cache.delete(f'summary_{request.auth.id}')
     return _to_subscription_out(sub)
+
 
 @router.delete('/{sub_id}', response=MessageResponse)
 def delete_subscription(request, sub_id: uuid.UUID):
     sub = get_object_or_404(Subscription, id=sub_id, user=request.auth)
+    old_status = sub.status
     sub.status = 'cancelled'
     sub.save()
 
@@ -489,12 +305,13 @@ def delete_subscription(request, sub_id: uuid.UUID):
         user=request.auth,
         event_type='cancelled',
         field_changed='status',
-        old_value={'status': 'active'},
+        old_value={'status': old_status},
         new_value={'status': 'cancelled'},
     )
 
-    cache.delete(f"summary_{request.auth.id}")
+    cache.delete(f'summary_{request.auth.id}')
     return {'message': 'Subscription cancelled'}
+
 
 @router.post('/{sub_id}/review', response=SubscriptionOut)
 def mark_reviewed(request, sub_id: uuid.UUID):
@@ -504,9 +321,6 @@ def mark_reviewed(request, sub_id: uuid.UUID):
     sub.save(update_fields=['updated_at'])
     return _to_subscription_out(sub)
 
-# ---------------------------------------------------------------------------
-# Subscription Shares Endpoints
-# ---------------------------------------------------------------------------
 
 @router.post('/{sub_id}/shares', response={200: SubscriptionShareOut, 400: dict})
 def create_subscription_share(request, sub_id: uuid.UUID, data: SubscriptionShareIn):
@@ -514,17 +328,18 @@ def create_subscription_share(request, sub_id: uuid.UUID, data: SubscriptionShar
     sub = get_object_or_404(Subscription, id=sub_id, user=request.auth)
     current_shares_sum = sum((s.share_amount for s in sub.shares.all()), Decimal('0'))
     if current_shares_sum + data.share_amount > sub.amount:
-        return 400, {
-            'detail': f"Total split amounts ({current_shares_sum + data.share_amount}) cannot exceed subscription amount ({sub.amount})"
-        }
+        return Status(400, {
+            'detail': f'Total split amounts ({current_shares_sum + data.share_amount}) cannot exceed subscription amount ({sub.amount})',
+        })
 
     share = SubscriptionShare.objects.create(
         subscription=sub,
         shared_with_name=data.shared_with_name,
-        share_amount=data.share_amount
+        share_amount=data.share_amount,
     )
-    cache.delete(f"summary_{request.auth.id}")
-    return 200, share
+    cache.delete(f'summary_{request.auth.id}')
+    return Status(200, share)
+
 
 @router.get('/{sub_id}/shares', response=List[SubscriptionShareOut])
 def list_subscription_shares(request, sub_id: uuid.UUID):
@@ -532,13 +347,12 @@ def list_subscription_shares(request, sub_id: uuid.UUID):
     sub = get_object_or_404(Subscription, id=sub_id, user=request.auth)
     return list(sub.shares.all())
 
+
 @router.delete('/{sub_id}/shares/{share_id}', response={200: MessageResponse, 404: dict})
 def delete_subscription_share(request, sub_id: uuid.UUID, share_id: uuid.UUID):
     """Delete a subscription share."""
     sub = get_object_or_404(Subscription, id=sub_id, user=request.auth)
     share = get_object_or_404(SubscriptionShare, id=share_id, subscription=sub)
     share.delete()
-    cache.delete(f"summary_{request.auth.id}")
-    return 200, {'message': 'Share deleted'}
-
-
+    cache.delete(f'summary_{request.auth.id}')
+    return Status(200, {'message': 'Share deleted'})

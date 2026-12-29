@@ -1,0 +1,104 @@
+name: Quality checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-dev.lock
+      - run: ruff check accounts subscriptions hos_project tests --select E9,F63,F7,F82,F401
+      - run: pytest --cov=accounts --cov=subscriptions --cov-branch --cov-fail-under=90
+      - name: Django production deployment check
+        env:
+          DEBUG: 'False'
+          DJANGO_SECRET_KEY: 'ci-check-only-secret-key-at-least-50-chars-long-random'
+          JWT_SECRET: 'ci-check-only-jwt-secret-key-at-least-64-chars-long-random-value'
+          CRON_SECRET_KEY: 'ci-check-only-cron-secret-key-random'
+          ENCRYPTION_KEY: '7s3CyS22w-RR-tcVTtbahdeDigISTBvLfWVzhh_bEgk='
+          ALLOWED_HOSTS: 'example.com'
+          FRONTEND_URL: 'https://example.com'
+        run: python manage.py check --deploy --fail-level WARNING --settings=hos_project.settings
+      - name: Dependency vulnerability scan
+        run: pip install pip-audit && pip-audit -r requirements.lock --no-deps --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: hos_test
+          POSTGRES_USER: hos_test
+          POSTGRES_PASSWORD: disposable-test-only
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U hos_test" --health-interval=5s --health-timeout=5s --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    env:
+      TEST_DB_PASSWORD: disposable-test-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r backend/requirements-dev.lock
+      - run: python -m pytest -c backend/pytest.ini backend/tests --ds=hos_project.integration_settings --allow-hosts=127.0.0.1
+      - run: python backend/manage.py makemigrations --check --dry-run --skip-checks --settings=hos_project.test_settings
+
+  browser:
+    runs-on: ubuntu-latest
+    env:
+      HOS_PYTHON: python
+      NO_PROXY: '127.0.0.1,localhost'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r backend/requirements-dev.lock
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm run test:e2e
+        working-directory: frontend
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

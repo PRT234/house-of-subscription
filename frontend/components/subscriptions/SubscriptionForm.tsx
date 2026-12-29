@@ -76,7 +76,9 @@ export const SubscriptionForm: React.FC<SubscriptionFormProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const [previousInput, setPreviousInput] = useState({ initialData, isOpen: !isOpen });
+  if (previousInput.initialData !== initialData || previousInput.isOpen !== isOpen) {
+    setPreviousInput({ initialData, isOpen });
     if (initialData) {
       setName(initialData.name || '');
       setAmount(String(initialData.amount) || '');
@@ -120,7 +122,7 @@ export const SubscriptionForm: React.FC<SubscriptionFormProps> = ({
     setError(null);
     setSearchResults([]);
     setShowDropdown(false);
-  }, [initialData, isOpen]);
+  }
 
   // Click outside to dismiss autocomplete
   useEffect(() => {

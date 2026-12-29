@@ -1,4 +1,4 @@
-from ninja import Router
+from ninja import Router, Status
 from django.conf import settings
 from accounts.authentication import JWTAuth
 from subscriptions.models import PushSubscription
@@ -22,7 +22,7 @@ def subscribe_push(request, data: PushSubscriptionIn):
             'auth_key': data.auth_key,
         }
     )
-    return (201 if created else 200), sub
+    return Status(201 if created else 200, sub)
 
 @router.delete('/unsubscribe', response=MessageResponse)
 def unsubscribe_push(request, data: PushSubscriptionIn):

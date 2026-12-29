@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React from 'react';
+import { useMounted } from '@/lib/useMounted';
 import {
   PieChart,
   Pie,
@@ -26,11 +27,7 @@ export const CategoryChart: React.FC<CategoryChartProps> = ({
   data,
   currency = 'INR',
 }) => {
-  const [isMounted, setIsMounted] = useState(false);
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
+  const isMounted = useMounted();
 
   const chartData = data.map((item) => {
     const meta = getCategoryMeta(item.category);
@@ -45,7 +42,7 @@ export const CategoryChart: React.FC<CategoryChartProps> = ({
 
   const totalMonthly = data.reduce((sum, item) => sum + item.total_monthly, 0);
 
-  const CustomTooltip = ({ active, payload }: any) => {
+  const renderTooltip = ({ active, payload }: any) => {
     if (active && payload && payload.length) {
       const p = payload[0].payload;
       const percentage = totalMonthly > 0 ? ((p.value / totalMonthly) * 100).toFixed(1) : 0;
@@ -97,7 +94,7 @@ export const CategoryChart: React.FC<CategoryChartProps> = ({
                       <Cell key={`cell-${index}`} fill={entry.color} stroke="none" />
                     ))}
                   </Pie>
-                  <Tooltip content={<CustomTooltip />} />
+                  <Tooltip content={renderTooltip} />
                 </PieChart>
               </ResponsiveContainer>
             )}

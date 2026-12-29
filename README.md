@@ -8,11 +8,11 @@ House of Subscriptions gives you absolute visibility over recurring expenses, im
 
 ## 🛠️ Tech Stack
 
-- **Frontend:** Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, Recharts, Lucide Icons
-- **Backend:** Django 5.1, Django Ninja (fast Pydantic OpenAPI endpoints)
-- **Database:** PostgreSQL (optimized for Neon Serverless) / SQLite (local dev fallback)
-- **Caching:** Redis (Upstash Redis compatible) / LocMemCache (local dev fallback)
-- **Authentication:** HS256 JWT with custom bearer authorization, Google OAuth support, bcrypt password hashing
+- **Frontend:** Next.js 16 (App Router), React 19, TypeScript (`strict: true`), Tailwind CSS, Recharts, Lucide Icons
+- **Backend:** Django 5.2, Django Ninja (Pydantic v2 OpenAPI endpoints)
+- **Database:** PostgreSQL 17 (Neon Serverless compatible) / SQLite (local dev fallback)
+- **Caching:** Redis 7 (Upstash Redis compatible) / LocMemCache (local dev fallback)
+- **Authentication:** HS256 JWT (`PyJWT`) with custom bearer authorization, Google OAuth support, bcrypt password hashing
 
 ---
 
@@ -62,26 +62,17 @@ venv\Scripts\activate
 # On macOS / Linux:
 source venv/bin/activate
 
-# Install dependencies
-pip install -r requirements.txt
+# Install locked dependencies
+pip install -r requirements-dev.lock
 
 # Configure environment variables
 cp .env.example .env
 
-# Run migrations
-python manage.py makemigrations
+# Apply committed migrations (never run makemigrations for a fresh install)
 python manage.py migrate
 
 # Seed popular subscription services (Netflix, Spotify, ChatGPT, etc.)
-python -c "
-import os, django, json
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'hos_project.settings')
-django.setup()
-from subscriptions.models import KnownService
-with open('seed_data/known_services.json') as f:
-    for s in json.load(f):
-        KnownService.objects.update_or_create(name=s['name'], defaults=s)
-"
+python manage.py seed_services
 
 # Start the Django development server
 python manage.py runserver 8000
@@ -99,13 +90,13 @@ The Django Ninja interactive API documentation will be available at:
 cd frontend
 
 # Install npm dependencies
-npm install
+npm ci
 
 # Start development server
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser.
+Open `http://localhost:3000` in your browser. See [DEVELOPMENT.md](./DEVELOPMENT.md), [OPERATIONS.md](./OPERATIONS.md), [SECURITY.md](./SECURITY.md), and [CONTRIBUTING.md](./CONTRIBUTING.md) for container setup, test suites, deployment checks, and security policies.
 
 ---
 
@@ -216,4 +207,4 @@ Open `http://localhost:3000` in your browser.
 
 ## 📄 License
 
-Distributed under the MIT License. See `LICENSE` for more information.
+License selection is pending owner confirmation; no LICENSE file has been added.

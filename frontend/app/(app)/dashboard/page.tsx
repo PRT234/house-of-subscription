@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useEffectEvent } from 'react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import Link from 'next/link';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { UpcomingList, UpcomingItem } from '@/components/dashboard/UpcomingList';
 import { CategoryChart, CategorySummary } from '@/components/dashboard/CategoryChart';
+import { HealthScoreGauge, HealthScoreData } from '@/components/analytics/HealthScoreGauge';
 import { SubscriptionForm } from '@/components/subscriptions/SubscriptionForm';
 import { Subscription } from '@/components/subscriptions/SubscriptionCard';
 import { Button } from '@/components/ui/Button';
@@ -26,6 +27,7 @@ import {
 interface DashboardSummary {
   monthly_total: number;
   yearly_projected: number;
+  currency?: string;
   active_count: number;
   categories_count: number;
   upcoming: UpcomingItem[];
@@ -48,36 +50,31 @@ export default function DashboardPage() {
   const [duplicates, setDuplicates] = useState<DuplicateCategoryGroup[]>([]);
   const [dismissedDuplicates, setDismissedDuplicates] = useState<string[]>([]);
   const [priceHikedSubs, setPriceHikedSubs] = useState<Subscription[]>([]);
+  const [healthScore, setHealthScore] = useState<HealthScoreData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isFormOpen, setIsFormOpen] = useState(false);
 
-  const fetchDashboardData = async () => {
-    setIsLoading(true);
-    try {
-      const [sumData, dupsData, subsData] = await Promise.all([
+  const fetchDashboardData = () => Promise.all([
         api.get<DashboardSummary>('/api/subscriptions/summary'),
         api.get<DuplicateCategoryGroup[]>('/api/subscriptions/duplicates'),
         api.get<Subscription[]>('/api/subscriptions/'),
-      ]);
-      setSummary(sumData);
-      setDuplicates(dupsData || []);
-      setPriceHikedSubs((subsData || []).filter((s) => s.price_increased));
-    } catch (err) {
-      console.error('Failed to load dashboard data:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
+        api.get<HealthScoreData>('/api/subscriptions/health-score').catch(() => null),
+      ]).then(([sumData, dupsData, subsData, healthData]) => {
     if (typeof window !== 'undefined') {
       try {
         const saved = JSON.parse(localStorage.getItem('hos_dismissed_duplicates') || '[]');
         setDismissedDuplicates(saved);
       } catch (e) {}
     }
-    fetchDashboardData();
-  }, []);
+      setSummary(sumData);
+      setDuplicates(dupsData || []);
+      setPriceHikedSubs((subsData || []).filter((s) => s.price_increased));
+      setHealthScore(healthData);
+    }).catch((err) => {
+      console.error('Failed to load dashboard data:', err);
+    }).finally(() => setIsLoading(false));
+
+  useEffect(() => { void fetchDashboardData(); }, []);
 
   const handleDismissDuplicate = (category: string) => {
     const next = [...dismissedDuplicates, category];
@@ -188,7 +185,7 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         <StatCard
           title="Monthly Expense"
-          value={formatCurrency(summary?.monthly_total ?? 0, 'INR')}
+          value={formatCurrency(summary?.monthly_total ?? 0, summary?.currency || 'INR')}
           subtitle="Total committed / month"
           icon={<CreditCard className="w-5 h-5 text-indigo-400" />}
           gradient="from-indigo-600/30 to-purple-600/10"
@@ -196,7 +193,7 @@ export default function DashboardPage() {
 
         <StatCard
           title="Yearly Projected"
-          value={formatCurrency(summary?.yearly_projected ?? 0, 'INR')}
+          value={formatCurrency(summary?.yearly_projected ?? 0, summary?.currency || 'INR')}
           subtitle="Annualized expenditure"
           icon={<TrendingUp className="w-5 h-5 text-purple-400" />}
           gradient="from-purple-600/30 to-pink-600/10"
@@ -222,14 +219,20 @@ export default function DashboardPage() {
       </div>
 
       {/* Main Grid: Upcoming List + Category Distribution */}
+      {/* Row 2: Upcoming List + Category Distribution */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7">
           <UpcomingList items={summary?.upcoming ?? []} />
         </div>
 
         <div className="lg:col-span-5">
-          <CategoryChart data={summary?.by_category ?? []} currency="INR" />
+          <CategoryChart data={summary?.by_category ?? []} currency={summary?.currency || 'INR'} />
         </div>
+      </div>
+
+      {/* Row 3: Subscription Health Score */}
+      <div className="grid grid-cols-1 gap-6">
+        <HealthScoreGauge data={healthScore} isLoading={isLoading} />
       </div>
 
       {/* Modal Form */}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useEffectEvent } from 'react';
 import { api } from '@/lib/api';
 import { Subscription } from '@/components/subscriptions/SubscriptionCard';
 import { SubscriptionGrid } from '@/components/subscriptions/SubscriptionGrid';
@@ -12,20 +12,17 @@ export default function SubscriptionsPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSub, setEditingSub] = useState<Subscription | null>(null);
 
-  const fetchSubscriptions = async () => {
-    setIsLoading(true);
-    try {
-      const data = await api.get<Subscription[]>('/api/subscriptions/');
+  const fetchSubscriptions = () => api.get<Subscription[]>('/api/subscriptions/').then((data) => {
       setSubscriptions(data);
-    } catch (err) {
+    }).catch((err) => {
       console.error('Failed to load subscriptions:', err);
-    } finally {
+    }).finally(() => {
       setIsLoading(false);
-    }
-  };
+    });
 
+  const initialize = useEffectEvent(fetchSubscriptions);
   useEffect(() => {
-    fetchSubscriptions();
+    initialize();
   }, []);
 
   const handleCreateOrUpdate = async (formData: any) => {

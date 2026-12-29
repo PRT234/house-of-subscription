@@ -89,7 +89,7 @@ else:
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / 'db.sqlite3',
+            'NAME': os.getenv('SQLITE_PATH', str(BASE_DIR / 'db.sqlite3')),
         }
     }
 
@@ -185,3 +185,50 @@ PASSWORD_HASHERS = [
 ]
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Refuse known development credentials when running in production.
+if not DEBUG:
+    from cryptography.fernet import Fernet
+    for variable in ('DJANGO_SECRET_KEY', 'JWT_SECRET', 'ENCRYPTION_KEY'):
+        value = os.getenv(variable, '').strip()
+        if not value or value.startswith(('your-', 'change-me-', 'hos-super-secret', 'django-insecure-')):
+            raise ImproperlyConfigured(f'{variable} must be explicitly configured for production.')
+    if len(SECRET_KEY) < 32:
+        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be at least 32 characters for production.')
+    if len(JWT_SECRET) < 32:
+        raise ImproperlyConfigured('JWT_SECRET must be at least 32 characters for production.')
+    try:
+        Fernet(ENCRYPTION_KEY.encode() if isinstance(ENCRYPTION_KEY, str) else ENCRYPTION_KEY)
+    except Exception as exc:
+        raise ImproperlyConfigured('ENCRYPTION_KEY must be a valid Fernet key for production.') from exc
+
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+    CSRF_COOKIE_HTTPONLY = True
+    SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv('SECURE_HSTS_INCLUDE_SUBDOMAINS', 'True') == 'True'
+    SECURE_HSTS_PRELOAD = os.getenv('SECURE_HSTS_PRELOAD', 'True') == 'True'
+    SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'True') == 'True'
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_REFERRER_POLICY = 'same-origin'
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s %(levelname)s %(name)s %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'standard',
+        },
+    },
+    'loggers': {
+        'accounts': {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
+        'subscriptions': {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
+    },
+}

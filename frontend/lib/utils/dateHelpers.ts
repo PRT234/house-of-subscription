@@ -55,20 +55,15 @@ export function getNextRenewal(dateStr: string | Date, cycle: string): Date {
   const date = new Date(dateStr);
   const next = new Date(date);
   
-  switch (cycle.toLowerCase()) {
-    case 'weekly':
-      next.setDate(next.getDate() + 7);
-      break;
-    case 'quarterly':
-      next.setMonth(next.getMonth() + 3);
-      break;
-    case 'yearly':
-      next.setFullYear(next.getFullYear() + 1);
-      break;
-    case 'monthly':
-    default:
-      next.setMonth(next.getMonth() + 1);
-      break;
+  if (cycle.toLowerCase() === 'weekly') {
+    next.setDate(next.getDate() + 7);
+  } else {
+    const months = cycle.toLowerCase() === 'yearly' ? 12 : cycle.toLowerCase() === 'quarterly' ? 3 : 1;
+    const day = next.getDate();
+    next.setDate(1);
+    next.setMonth(next.getMonth() + months);
+    const lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
+    next.setDate(Math.min(day, lastDay));
   }
   return next;
 }

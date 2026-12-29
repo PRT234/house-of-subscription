@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React from 'react';
+import { useMounted } from '@/lib/useMounted';
 import {
   BarChart,
   Bar,
@@ -26,11 +27,7 @@ export const CategoryBarChart: React.FC<CategoryBarChartProps> = ({
   categories,
   currency = 'INR',
 }) => {
-  const [isMounted, setIsMounted] = useState(false);
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
+  const isMounted = useMounted();
 
   const data = categories.map((c) => {
     const meta = getCategoryMeta(c.category);
@@ -43,7 +40,7 @@ export const CategoryBarChart: React.FC<CategoryBarChartProps> = ({
     };
   });
 
-  const CustomTooltip = ({ active, payload }: any) => {
+  const renderTooltip = ({ active, payload }: any) => {
     if (active && payload && payload.length) {
       const p = payload[0].payload;
       return (
@@ -100,7 +97,7 @@ export const CategoryBarChart: React.FC<CategoryBarChartProps> = ({
                   tickLine={false}
                   axisLine={false}
                 />
-                <Tooltip content={<CustomTooltip />} />
+                <Tooltip content={renderTooltip} />
                 <Bar dataKey="total" radius={[0, 8, 8, 0]}>
                   {data.map((entry, index) => (
                     <Cell key={`bar-${index}`} fill={entry.color} />

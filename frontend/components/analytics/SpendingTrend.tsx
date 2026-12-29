@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React from 'react';
+import { useMounted } from '@/lib/useMounted';
 import {
   AreaChart,
   Area,
@@ -20,11 +21,7 @@ export const SpendingTrend: React.FC<SpendingTrendProps> = ({
   monthlyTotal,
   currency = 'INR',
 }) => {
-  const [isMounted, setIsMounted] = useState(false);
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
+  const isMounted = useMounted();
 
   // Generate 6-month projection trend based on current recurring cost
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -38,7 +35,7 @@ export const SpendingTrend: React.FC<SpendingTrendProps> = ({
     };
   });
 
-  const CustomTooltip = ({ active, payload, label }: any) => {
+  const renderTooltip = ({ active, payload, label }: any) => {
     if (active && payload && payload.length) {
       return (
         <div className="bg-slate-900/95 border border-white/10 p-3 rounded-xl shadow-xl backdrop-blur-md text-xs">
@@ -91,7 +88,7 @@ export const SpendingTrend: React.FC<SpendingTrendProps> = ({
                 axisLine={false}
                 tickFormatter={(v) => `${formatCurrency(v, currency).split('.')[0]}`}
               />
-              <Tooltip content={<CustomTooltip />} />
+              <Tooltip content={renderTooltip} />
               <Area
                 type="monotone"
                 dataKey="spending"

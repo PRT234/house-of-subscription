@@ -16,7 +16,6 @@ from subscriptions.plaid_api import router as plaid_router
 api = NinjaAPI(
     title='House of Subscriptions API',
     version='1.0.0',
-    csrf=False,  # Disable CSRF for API (JWT handles auth)
 )
 
 api.add_router('/auth/', auth_router)

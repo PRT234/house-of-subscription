@@ -58,7 +58,7 @@ export default function CalendarPage() {
   const firstDayIndex = new Date(year, month, 1).getDay(); // 0 = Sunday
 
   // Map renewals by day of the month
-  const renewalsByDay = useMemo(() => {
+  const renewalsByDay = (() => {
     const map: Record<number, Subscription[]> = {};
     subscriptions.forEach((sub) => {
       const renewalDate = new Date(sub.next_renewal_date);
@@ -70,7 +70,7 @@ export default function CalendarPage() {
       }
     });
     return map;
-  }, [subscriptions, year, month]);
+  })();
 
   const monthTotal = useMemo(() => {
     let total = 0;
@@ -82,13 +82,13 @@ export default function CalendarPage() {
     return total;
   }, [renewalsByDay]);
 
-  const selectedDayRenewals = useMemo(() => {
+  const selectedDayRenewals = (() => {
     if (!selectedDay) return [];
     if (selectedDay.getFullYear() === year && selectedDay.getMonth() === month) {
       return renewalsByDay[selectedDay.getDate()] || [];
     }
     return [];
-  }, [selectedDay, year, month, renewalsByDay]);
+  })();
 
   const monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',

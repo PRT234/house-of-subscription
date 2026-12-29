@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useEffectEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -13,8 +13,20 @@ import {
   Building,
   RefreshCcw,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Sparkles,
+  Loader2,
 } from 'lucide-react';
+
+interface DetectedSubscription {
+  merchant: string;
+  amount: number;
+  currency: string;
+  frequency: string;
+  date: string;
+  confidence: number;
+  selected?: boolean;
+}
 
 interface EmailAccount {
   id: string;
@@ -40,30 +52,20 @@ export default function PrivacySettingsPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const [scanningId, setScanningId] = useState<string | null>(null);
+  const [scanResults, setScanResults] = useState<DetectedSubscription[] | null>(null);
+  const [importingCandidates, setImportingCandidates] = useState(false);
+  const [scanMessage, setScanMessage] = useState<string | null>(null);
+
+  const fetchEmailAccounts = () => api.get<EmailAccount[]>('/api/email/accounts').then(setEmailAccounts).catch(console.error);
+  const fetchBankConnections = () => api.get<BankConnection[]>('/api/plaid/connections').then(setBankConnections).catch(console.error);
+  const refreshConnections = useEffectEvent(() => {
     if (!featuresLoading) {
       if (features.email_scan) fetchEmailAccounts();
       if (features.bank_link) fetchBankConnections();
     }
-  }, [featuresLoading, features]);
-
-  const fetchEmailAccounts = async () => {
-    try {
-      const res = await api.get<EmailAccount[]>('/api/email/accounts');
-      setEmailAccounts(res);
-    } catch (e) {
-      console.error('Failed to fetch email accounts', e);
-    }
-  };
-
-  const fetchBankConnections = async () => {
-    try {
-      const res = await api.get<BankConnection[]>('/api/plaid/connections');
-      setBankConnections(res);
-    } catch (e) {
-      console.error('Failed to fetch bank connections', e);
-    }
-  };
+  });
+  useEffect(() => { refreshConnections(); }, [featuresLoading, features]);
 
   const handleDeleteAccount = async () => {
     if (!window.confirm('⚠️ WARNING: This will permanently delete your account, all subscriptions, and remove all associated data. This action CANNOT be undone. Are you sure you want to proceed?')) {
@@ -102,6 +104,60 @@ export default function PrivacySettingsPage() {
     }
   };
 
+  const handleScanEmail = async (id: string) => {
+    setScanningId(id);
+    setScanMessage(null);
+    setScanResults(null);
+    try {
+      const res = await api.post<{
+        status: string;
+        detected_subscriptions: DetectedSubscription[];
+        count: number;
+      }>(`/api/email/scan/${id}`);
+      if (res.detected_subscriptions && res.detected_subscriptions.length > 0) {
+        setScanResults(res.detected_subscriptions.map(s => ({ ...s, selected: true })));
+      } else {
+        setScanMessage('Scan complete: No recurring subscription receipts were detected in the past 45 days.');
+      }
+      fetchEmailAccounts();
+    } catch (err: any) {
+      setScanMessage(err?.message || 'Email scan failed.');
+    } finally {
+      setScanningId(null);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!scanResults) return;
+    const toImport = scanResults.filter(s => s.selected);
+    if (toImport.length === 0) {
+      alert('Please select at least one subscription to import.');
+      return;
+    }
+    setImportingCandidates(true);
+    try {
+      for (const item of toImport) {
+        await api.post('/api/subscriptions/', {
+          name: item.merchant,
+          amount: item.amount,
+          currency: item.currency || 'INR',
+          billing_frequency: item.frequency || 'monthly',
+          next_renewal_date: item.date || new Date().toISOString().split('T')[0],
+          category: 'other',
+          status: 'active',
+          notes: 'Auto-detected via Gmail receipt scan'
+        });
+      }
+      alert(`Successfully imported ${toImport.length} subscription(s)!`);
+      setScanResults(null);
+      setScanMessage(`Imported ${toImport.length} subscriptions into your catalog.`);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to import some subscriptions.');
+    } finally {
+      setImportingCandidates(false);
+    }
+  };
+
   if (featuresLoading) {
     return <div className="text-white text-sm">Loading privacy settings...</div>;
   }
@@ -131,22 +187,97 @@ export default function PrivacySettingsPage() {
           </div>
           
           <div className="space-y-3">
+            {scanMessage && (
+              <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                <span>{scanMessage}</span>
+              </div>
+            )}
+
             {emailAccounts.length === 0 ? (
               <p className="text-sm text-slate-400">No email accounts connected.</p>
             ) : (
               emailAccounts.map(acc => (
-                <div key={acc.id} className="flex items-center justify-between p-3 rounded-xl bg-white/[0.02] border border-white/5">
+                <div key={acc.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-white/[0.02] border border-white/5 gap-3">
                   <div>
                     <p className="text-sm font-semibold text-white">{acc.email_address}</p>
                     <p className="text-[11px] text-slate-400">Connected: {new Date(acc.connected_at).toLocaleDateString()}</p>
+                    <p className="text-[11px] text-slate-400">
+                      Connected: {new Date(acc.connected_at).toLocaleDateString()}
+                      {acc.last_scanned_at && ` • Last Scanned: ${new Date(acc.last_scanned_at).toLocaleString()}`}
+                    </p>
                   </div>
                   <Button variant="danger" size="sm" onClick={() => handleDisconnectEmail(acc.id)}>Disconnect</Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      isLoading={scanningId === acc.id}
+                      icon={<Sparkles className="w-3.5 h-3.5 text-purple-400" />}
+                      onClick={() => handleScanEmail(acc.id)}
+                    >
+                      Scan Inbox
+                    </Button>
+                    <Button variant="danger" size="sm" onClick={() => handleDisconnectEmail(acc.id)}>
+                      Disconnect
+                    </Button>
+                  </div>
                 </div>
               ))
             )}
+
+            {/* Candidate Review Table */}
+            {scanResults && scanResults.length > 0 && (
+              <div className="mt-4 p-4 rounded-xl bg-purple-500/[0.04] border border-purple-500/20 space-y-3 animate-fadeIn">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-purple-400" />
+                    Detected Subscriptions ({scanResults.length})
+                  </h4>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    isLoading={importingCandidates}
+                    onClick={handleConfirmImport}
+                  >
+                    Confirm & Add Selected
+                  </Button>
+                </div>
+                <div className="space-y-2">
+                  {scanResults.map((sub, idx) => (
+                    <label
+                      key={idx}
+                      className="flex items-center justify-between p-2.5 rounded-lg bg-black/20 border border-white/5 hover:border-purple-500/30 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={sub.selected}
+                          onChange={(e) => {
+                            const updated = [...scanResults];
+                            updated[idx].selected = e.target.checked;
+                            setScanResults(updated);
+                          }}
+                          className="w-4 h-4 rounded border-white/20 text-indigo-600 focus:ring-0 bg-transparent"
+                        />
+                        <div>
+                          <p className="text-xs font-bold text-white">{sub.merchant}</p>
+                          <p className="text-[10px] text-slate-400">
+                            {sub.currency} {sub.amount} • {sub.frequency} • {sub.date}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                        {Math.round(sub.confidence * 100)}% Match
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
             
             <div className="pt-2">
-              <Button variant="secondary" size="sm" onClick={() => alert('Gmail OAuth flow placeholder')}>
+              <Button variant="secondary" size="sm" onClick={() => alert('Connect your Google account with Gmail permissions in Google Cloud Console.')}>
                 Connect Gmail Account
               </Button>
             </div>

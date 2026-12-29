@@ -13,6 +13,6 @@ jobs:
     steps:
       - name: Call House of Subscriptions Daily Jobs Endpoint
         run: |
-          curl -s -X POST "${{ secrets.BACKEND_URL }}/api/jobs/run-daily" \
+          curl --fail-with-body --show-error --max-time 120 -X POST "${{ secrets.BACKEND_URL }}/api/jobs/run-daily" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET_KEY }}" \
             -H "Content-Type: application/json"

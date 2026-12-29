@@ -137,3 +137,10 @@ class PushSubscription(models.Model):
     def __str__(self):
         return f"PushSubscription for {self.user.email} ({self.created_at})"
 
+
+
+class JobDelivery(models.Model):
+    key = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=12, default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True)
